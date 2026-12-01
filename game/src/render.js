@@ -23,9 +23,10 @@ export function isNight(cycle) {
 export function drawWorld(ctx, state, cam, now) {
   const { world, player } = state;
   const light = daylightAmount(state.cycle);
-  // Grass.
+  // Grass: paint the whole viewport in screen space (the camera only shifts
+  // the world drawn on top of it).
   ctx.fillStyle = CONFIG.grassBase;
-  ctx.fillRect(cam.x, cam.y, CONFIG.viewWidth, CONFIG.viewHeight);
+  ctx.fillRect(0, 0, CONFIG.viewWidth, CONFIG.viewHeight);
   ctx.fillStyle = 'rgba(0,0,0,0.08)';
   for (const tuft of world.grassTufts) {
     if (tuft.x < cam.x - 20 || tuft.x > cam.x + CONFIG.viewWidth + 20) continue;
@@ -322,28 +323,40 @@ function drawMotes(ctx, state, cam, now) {
   }
 }
 
+// The night darkness lives on its own offscreen canvas, so the light holes
+// punched into it erase only darkness — never the world painted underneath.
+let nightCanvas = null;
+
 function drawNightOverlay(ctx, state, cam, light) {
   const darkness = clamp(1 - light, 0, 1) * 0.78;
   if (darkness < 0.03) return;
-  ctx.fillStyle = `rgba(8,12,38,${darkness.toFixed(3)})`;
-  ctx.fillRect(0, 0, CONFIG.viewWidth, CONFIG.viewHeight);
+  if (!nightCanvas) {
+    nightCanvas = document.createElement('canvas');
+    nightCanvas.width = CONFIG.viewWidth;
+    nightCanvas.height = CONFIG.viewHeight;
+  }
+  const off = nightCanvas.getContext('2d');
+  off.globalCompositeOperation = 'source-over';
+  off.clearRect(0, 0, CONFIG.viewWidth, CONFIG.viewHeight);
+  off.fillStyle = `rgba(8,12,38,${darkness.toFixed(3)})`;
+  off.fillRect(0, 0, CONFIG.viewWidth, CONFIG.viewHeight);
   // Punch light holes: campfires and the carried torch.
-  ctx.globalCompositeOperation = 'destination-out';
+  off.globalCompositeOperation = 'destination-out';
   const holes = [];
   for (const s of state.world.structures) {
     if (s.type === 'campfire') holes.push({ x: s.x - cam.x, y: s.y - cam.y, r: 210 });
   }
   if (state.player.torches > 0) holes.push({ x: state.player.x - cam.x, y: state.player.y - cam.y, r: 150 });
   for (const h of holes) {
-    const g = ctx.createRadialGradient(h.x, h.y, 10, h.x, h.y, h.r);
+    const g = off.createRadialGradient(h.x, h.y, 10, h.x, h.y, h.r);
     g.addColorStop(0, 'rgba(0,0,0,0.95)');
     g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(h.x, h.y, h.r, 0, Math.PI * 2);
-    ctx.fill();
+    off.fillStyle = g;
+    off.beginPath();
+    off.arc(h.x, h.y, h.r, 0, Math.PI * 2);
+    off.fill();
   }
-  ctx.globalCompositeOperation = 'source-over';
+  ctx.drawImage(nightCanvas, 0, 0);
 }
 
 // ---- HUD ----
@@ -454,9 +467,9 @@ function bar(ctx, x, y, w, h, frac, color, label) {
 function drawCraftPanel(ctx, state) {
   const { player } = state;
   const x = 16;
-  const y = CONFIG.viewHeight - 216;
+  const y = CONFIG.viewHeight - 252;
   const w = 330;
-  const h = 200;
+  const h = 236;
   ctx.fillStyle = 'rgba(20,26,18,0.82)';
   ctx.fillRect(x, y, w, h);
   ctx.strokeStyle = 'rgba(255,255,255,0.18)';
